@@ -95,7 +95,8 @@ const insts = e => Array.isArray(e.installments) ? e.installments : [];
 function buildEmail(D) {
   const st = D.settings, t0 = today(), wk = new Date(t0.getTime() + 7 * DAY), two = new Date(t0.getTime() + 14 * DAY);
   const S = schedule(st);
-  const due = t => parseD(t.due) || (t.stage && S[t.stage]) || null;
+  // the app stores each task's computed date in autoDue, so the email matches the app exactly
+  const due = t => parseD(t.due) || parseD(t.autoDue) || (t.stage && S[t.stage]) || null;
   const open = D.tasks.filter(t => t.status !== 'done');
   const late = open.filter(t => { const d = due(t); return d && d < t0; }).sort((a, b) => due(a) - due(b));
   const week = open.filter(t => { const d = due(t); return d && d >= t0 && d < wk; }).sort((a, b) => due(a) - due(b));

@@ -507,23 +507,42 @@ const TEMPLATE=[
    between today and the first stage that is still ahead ("מואץ").
    A task with its own due date is locked to it; clearing the date returns it to automatic. */
 let SCHED={};
+/* Schedule. Each stage normally sits at its offset before the wedding. When the wedding is close and
+   early stages are already past (or less than 3 weeks away), those stages are squeezed, in order, into the
+   time between today and the first stage that still has room; the week-before / day-of / after stages
+   always stay tied to the wedding. Inside a stage the tasks are spread across the stage, so they don't
+   all land on the same day. */
+const MIN_GAP=21,SQUEEZABLE=['m12','m9','m6','m3','m1'];let TASKDUE={};
 function computeSchedule(){
-  SCHED={};
+  SCHED={};TASKDUE={};
   const wd=parseD(S.settings.date);if(!wd)return;
-  const t0=today(),DAY=864e5;
-  const norm=STAGES.map(([k,,o])=>[k,new Date(wd.getTime()-o*DAY)]);
-  const past=norm.filter(([,d])=>d<t0),ahead=norm.filter(([,d])=>d>=t0);
-  const end=ahead.length?ahead[0][1]:wd;
+  const t0=today(),DAY=864e5,soon=new Date(t0.getTime()+MIN_GAP*DAY);
+  const norm=Object.fromEntries(STAGES.map(([k,,o])=>[k,new Date(wd.getTime()-o*DAY)]));
+  const squeezed=SQUEEZABLE.filter(k=>norm[k]<soon);
+  const firstRoom=SQUEEZABLE.find(k=>norm[k]>=soon);
+  let end=firstRoom?norm[firstRoom]:norm.w1;if(end<=t0)end=wd>t0?wd:t0;
   const win=Math.max(0,end-t0);
-  past.forEach(([k],i)=>{const off=Math.round(win*(i+1)/(past.length+1)/DAY);SCHED[k]={due:new Date(t0.getTime()+off*DAY),fast:true}});
-  ahead.forEach(([k,d])=>SCHED[k]={due:d,fast:false});
+  squeezed.forEach((k,i)=>{const off=Math.round(win*i/squeezed.length/DAY);SCHED[k]={due:new Date(t0.getTime()+off*DAY),fast:norm[k]<t0}});
+  STAGES.forEach(([k])=>{if(!SCHED[k]){const d=norm[k];SCHED[k]=d<t0&&k!=='after'?{due:t0,fast:true}:{due:d,fast:false}}});
+  // spread the tasks of each stage over the days until the next stage
+  const order=STAGES.map(s=>s[0]);
+  order.forEach((k,idx)=>{
+    const start=SCHED[k].due,next=idx<order.length-1?SCHED[order[idx+1]].due:start;
+    const span=k==='d0'||k==='after'?0:Math.max(0,Math.floor((next-start)/DAY)-1);
+    const ts=S.tasks.filter(t=>t.stage===k).sort((a,b)=>(a.id>b.id?1:-1));
+    ts.forEach((t,i)=>{const off=ts.length>1&&span>0?Math.round(span*i/ts.length):0;TASKDUE[t.id]=new Date(start.getTime()+off*DAY)});
+  });
 }
 function eff(t){
   if(t.due){const d=parseD(t.due);if(d)return {d,kind:'manual'}}
   const s=t.stage&&SCHED[t.stage];
-  if(s)return {d:s.due,kind:s.fast?'fast':'auto'};
+  if(s)return {d:TASKDUE[t.id]||s.due,kind:s.fast?'fast':'auto'};
   return {d:null,kind:null};
 }
+/* keep each task's computed date on the task, so the weekly email shows the same dates as the app */
+let dueSyncT=null;
+function syncAutoDue(){clearTimeout(dueSyncT);dueSyncT=setTimeout(async()=>{if(!db||!canWrite)return;
+  for(const t of S.tasks){const e=eff(t);const v=e.kind==='auto'||e.kind==='fast'?isoD(e.d):'';if((t.autoDue||'')!==v){try{await db.doc('tasks/'+t.id).update({autoDue:v})}catch(_){}}}},4000)}
 const stageIdx=k=>{const i=STAGES.findIndex(s=>s[0]===k);return i<0?99:i};
 const fdateD=d=>d?d.toLocaleDateString('he-IL',{day:'numeric',month:'short',year:d.getFullYear()!==new Date().getFullYear()?'numeric':undefined}):'';
 const isoD=d=>d?`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`:'';
@@ -610,7 +629,7 @@ function empty(title,text,kind,label,extra=''){
 function bar(parts){return `<div class="bar">${parts.map(([v,c])=>`<i class="${c||''}" style="width:${Math.max(0,Math.min(100,v))}%"></i>`).join('')}</div>`}
 
 function render(){
-  computeSchedule();
+  computeSchedule();syncAutoDue();
   renderHeader();renderTabs();
   const m=$('#main');
   const need={venues:'venues',tasks:'tasks',budget:'expenses',extras:'expenses',guests:'guests',gifts:'gifts',vendors:'vendors',day:'timeline'}[tab];
