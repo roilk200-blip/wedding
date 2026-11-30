@@ -1003,6 +1003,14 @@ function shuttleCard(){
 }
 
 /* ---------- day-of schedule ---------- */
+/* checklist items added after the first seeding: created once, by fixed id, so they never duplicate */
+const EXTRA_TASKS=[['t45','לסגור מיקומי נקודות איסוף להסעות','ספקים','both','m3']];
+let extraDone=false;
+async function ensureExtraTasks(){
+  if(extraDone||!db||!canWrite||!S.tasks.length)return;extraDone=true;
+  const have=new Set([...S.tasks,...(ARCH.tasks||[])].map(t=>t.id));
+  for(const [id,title,cat,owner,stage] of EXTRA_TASKS){if(!have.has(id)){try{await db.collection('tasks').doc(id).set({title,cat,owner,stage,status:'todo',due:'',note:'',createdAt:Date.now()})}catch(_){}}}
+}
 const DAY_TEMPLATE=[['10:00','איפור ושיער לכלה'],['13:00','התארגנות חתן'],['15:30','צילומי זוג ומשפחה'],['17:30','הגעה לאולם, בדיקה מול הספקים'],['18:30','קבלת פנים'],['19:45','חופה'],['20:30','ארוחה וריקודים'],['23:30','סיום, איסוף מתנות וציוד']];
 const tmin=t=>{const m=/^(\d{1,2}):(\d{2})$/.exec(t||'');return m?(+m[1])*60+(+m[2]):9e9};
 function dayText(){
@@ -1946,7 +1954,7 @@ function notice(t){const n=$('#notice');if(t){n.textContent=t;n.hidden=false}els
 function watch(key){
   const t=setTimeout(()=>{if(!loaded[key])notice('הנתונים עדיין לא נטענו. בדקו את החיבור לאינטרנט – הם יופיעו ברגע שהחיבור יחזור.')},10000);
   const onErr=()=>{clearTimeout(t);notice('לא ניתן לטעון חלק מהנתונים כרגע. רעננו את העמוד מאוחר יותר.')};
-  const done=meta=>{if(!meta.fromCache){clearTimeout(t);loaded[key]=true;if(COLLS.every(k=>loaded[k])){notice('');if(!autoTried){autoTried=true;setTimeout(()=>driveAuto().then(()=>queueRender()),1500)}}}};
+  const done=meta=>{if(!meta.fromCache){clearTimeout(t);loaded[key]=true;if(COLLS.every(k=>loaded[k])){notice('');ensureExtraTasks();if(!autoTried){autoTried=true;setTimeout(()=>driveAuto().then(()=>queueRender()),1500)}}}};
   if(key==='settings')db.doc('settings/main').onSnapshot(d=>{S.settings=d.exists?{...d.data()}:{};seen[key]=true;done(d.metadata);queueRender()},onErr);
   else db.collection(key).onSnapshot(s=>{const all=s.docs.map(d=>({id:d.id,...d.data()}));S[key]=all.filter(x=>!x.archived);ARCH[key]=all.filter(x=>x.archived);if(!s.metadata.fromCache||s.size)seen[key]=true;done(s.metadata);queueRender()},e=>{seen[key]=true;onErr(e);queueRender()});
 }
