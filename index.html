@@ -551,10 +551,9 @@ const isoD=d=>d?`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${
 /* ---------- derived numbers ---------- */
 /* an expense priced per plate follows the guest numbers: confirmed guests once RSVPs arrive, the estimate before */
 function expectedPeople(){const g=guestNums();return (g.yes||g.no)?g.yes+g.pend:(num(S.settings.guestEst)||g.invited)}
-const answered=()=>{const g=guestNums();return !!(g.yes||g.no)};
-/* before RSVPs: the plate commitment, if one was set; after: confirmed+pending, never below the commitment */
-function peopleBasis(e){const g=guestNums();if(answered())return `${g.yes} אישרו + ${g.pend} טרם ענו`+(num(e&&e.minPlates)>g.yes+g.pend?' · לפי ההתחייבות':'');return e&&num(e.minPlates)?'לפי ההתחייבות לאולם':'לפי ההערכה בהגדרות, עד שיגיעו אישורים'}
-function platesNow(e){const m=num(e.minPlates);if(!answered()&&m)return m;return Math.max(expectedPeople(),m)}
+/* with a plate commitment: the commitment, or the confirmed guests once they pass it; without one: confirmed+pending once RSVPs arrive, the estimate before */
+function peopleBasis(e){const g=guestNums(),m=num(e&&e.minPlates);if(m)return g.yes>m?`${g.yes} אישרו – מעל ההתחייבות`:`לפי ההתחייבות לאולם${g.yes?` · ${g.yes} אישרו עד עכשיו`:''}`;return (g.yes||g.no)?`${g.yes} אישרו + ${g.pend} טרם ענו`:'לפי ההערכה בהגדרות, עד שיגיעו אישורים'}
+function platesNow(e){const m=num(e.minPlates);return m?Math.max(m,guestNums().yes):expectedPeople()}
 function plateCost(e){return (num(e.perPlate)+num(e.bar))*platesNow(e)+num(e.plusFixed)}
 function cost(e){if(num(e.actual)>0)return num(e.actual);if(num(e.perPlate)>0)return plateCost(e);return num(e.planned)}
 let plateSyncT=null;
