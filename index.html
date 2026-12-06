@@ -348,6 +348,7 @@ const SCH={
     {k:'funder',l:'מי מממן',t:'select',o:()=>FUNDER_OPTS(),d:''},
     {k:'planned',l:'מתוכנן',t:'money'},
     {k:'perPlate',l:'מחיר למנה (העלות תתעדכן לפי מספר המגיעים)',t:'money'},
+    {k:'bar',l:'שירותי בר – מחיר לראש (כולל מזיגה)',t:'money'},
     {k:'minPlates',l:'התחייבות מנות (מינימום)',t:'number'},
     {k:'plusFixed',l:'תוספות קבועות',t:'money'},
     {k:'actual',l:'עלות סופית',t:'money'},
@@ -554,7 +555,7 @@ const answered=()=>{const g=guestNums();return !!(g.yes||g.no)};
 /* before RSVPs: the plate commitment, if one was set; after: confirmed+pending, never below the commitment */
 function peopleBasis(e){const g=guestNums();if(answered())return `${g.yes} אישרו + ${g.pend} טרם ענו`+(num(e&&e.minPlates)>g.yes+g.pend?' · לפי ההתחייבות':'');return e&&num(e.minPlates)?'לפי ההתחייבות לאולם':'לפי ההערכה בהגדרות, עד שיגיעו אישורים'}
 function platesNow(e){const m=num(e.minPlates);if(!answered()&&m)return m;return Math.max(expectedPeople(),m)}
-function plateCost(e){return num(e.perPlate)*platesNow(e)+num(e.plusFixed)}
+function plateCost(e){return (num(e.perPlate)+num(e.bar))*platesNow(e)+num(e.plusFixed)}
 function cost(e){if(num(e.actual)>0)return num(e.actual);if(num(e.perPlate)>0)return plateCost(e);return num(e.planned)}
 let plateSyncT=null;
 function syncPlateExpenses(){clearTimeout(plateSyncT);plateSyncT=setTimeout(async()=>{if(!db||!canWrite)return;for(const e of S.expenses){if(num(e.perPlate)>0&&!(num(e.actual)>0)){const v=Math.round(plateCost(e));if(v!==Math.round(num(e.planned))){try{await db.doc('expenses/'+e.id).update({planned:v})}catch(_){}}}}},3000)}
@@ -802,7 +803,7 @@ function expCards(list,kind){
       <div class="main" style="display:grid;gap:4px">
         <div class="sec-head" style="gap:6px"><span class="t">${h(e.name)}</span><span class="num" style="font-weight:700">${c?ils(c):'–'}</span></div>
         <div class="meta"><span class="pill">${h(e.cat||'')}</span>${fn?`<span>${h(fn.name)}</span>`:''}${nf?`<span>${nf} קבצים</span>`:''}</div>
-        ${num(e.perPlate)>0&&!(num(e.actual)>0)?`<div class="meta num"><span>${platesNow(e)} מנות × ${ils(e.perPlate)}${num(e.plusFixed)?' + '+ils(e.plusFixed):''} · ${peopleBasis(e)}</span></div>`:''}
+        ${num(e.perPlate)>0&&!(num(e.actual)>0)?`<div class="meta num"><span>${platesNow(e)} מנות × ${num(e.bar)?'('+ils(e.perPlate)+' + בר '+ils(e.bar)+')':ils(e.perPlate)}${num(e.plusFixed)?' + '+ils(e.plusFixed):''} · ${peopleBasis(e)}</span></div>`:''}
         ${c?bar([[p/c*100,'g']]):''}
         <div class="meta num"><span>שולם ${ils(p)}</span><span>·</span><span>${left>0?'נשאר '+ils(left):'<span class="pill ok">שולם</span>'}</span></div>
         ${nx?`<div class="meta num ${late?'late':''}">הבא: ${fdate(nx.date)} · ${ils(nx.amount)} · ${h(lab(METHODS,nx.method))}${isNight(nx)?' · בערב האירוע':''}</div>`:''}
