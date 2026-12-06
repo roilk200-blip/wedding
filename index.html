@@ -293,7 +293,7 @@ let venueView='cards',guestShow=100,giftFilter='all',giftQ='',saveAgain=false;
 try{const vv=localStorage.getItem('wed-vview');if(vv==='table'||vv==='cards')venueView=vv}catch(e){}
 const loaded={},seen={};
 let dbState='pending';
-let db=null,canWrite=true,tab='overview',taskFilter='open',guestFilter='all',guestQ='',venueFilter='active',venueRegion='all';
+let db=null,canWrite=true,tab='overview',taskFilter='open',guestFilter='all',guestGroup='',guestQ='',venueFilter='active',venueRegion='all';
 try{const t=localStorage.getItem('wed-tab');if(t&&TABS.some(x=>x[0]===t))tab=t;}catch(e){}
 
 const $=s=>document.querySelector(s);
@@ -869,7 +869,8 @@ function vGuests(){
       ${inv.length?`<ul class="upcoming" style="margin:0">${inv.map(r=>`<li><span class="w">${h(r.k)}</span><span class="num">${r.inv}${r.yes?` · ${r.yes} מגיעים`:''}</span></li>`).join('')}</ul>`:''}
     </div></details>
   <div class="sec-head"><div class="chips frow">${filters.map(([k,l])=>`<button class="chip" type="button" data-gfilter="${k}" aria-pressed="${k===guestFilter}">${h(l)}</button>`).join('')}</div>
-  <input id="guestSearch" class="search" type="search" placeholder="חיפוש לפי שם" value="${h(guestQ)}" aria-label="חיפוש מוזמנים"></div>
+  <div class="chips" style="flex-wrap:nowrap;width:100%;min-width:0">${(()=>{const sd=['a','b','shared'].includes(guestFilter)?guestFilter:'';const gs=[...new Set(S.guests.filter(x=>!sd||x.side===sd).map(x=>x.group||'ללא קבוצה'))].sort((x,y)=>x.localeCompare(y,'he'));if(guestGroup&&!gs.includes(guestGroup))guestGroup='';return `<select id="guestGroup" class="search" style="flex:1 1 0;min-width:0;width:auto" aria-label="סינון לפי קבוצה"><option value="">כל הקבוצות</option>${gs.map(k=>`<option value="${h(k)}"${k===guestGroup?' selected':''}>${h(k)}</option>`).join('')}</select>`})()}
+  <input id="guestSearch" class="search" style="flex:1 1 0;min-width:0;width:auto" type="search" placeholder="חיפוש לפי שם" value="${h(guestQ)}" aria-label="חיפוש מוזמנים"></div></div>
   <div id="guestList"></div>`
   :empty('הרשימה עוד ריקה','אפשר לייבא את קובץ האקסל של המוזמנים (כל הלשוניות), או להוסיף שורה אחת-אחת. כל שורה יכולה להיות אדם, זוג או משפחה.','guests','מוזמן חדש',impBtn)}
   ${archiveSection('guests','מוזמנים')}`;
@@ -879,6 +880,7 @@ function renderGuestList(){
   const q=guestQ.trim();
   let list=S.guests.filter(x=>{
     if(['a','b','shared'].includes(guestFilter)&&x.side!==guestFilter)return false;
+    if(guestGroup&&(x.group||'ללא קבוצה')!==guestGroup)return false;
     if(guestFilter==='pending'&&x.rsvp&&x.rsvp!=='pending')return false;
     if(guestFilter==='yes'&&x.rsvp!=='yes')return false;
     if(guestFilter==='nophone'&&/^0\d{8,9}$|^\+\d{7,}$/.test(x.phone||''))return false;
@@ -1630,6 +1632,7 @@ document.addEventListener('click',async e=>{
   }
 });
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('tr[data-act]'))e.target.click()});
+document.addEventListener('change',e=>{if(e.target.id==='guestGroup'){guestGroup=e.target.value;guestShow=100;renderGuestList()}});
 document.addEventListener('input',e=>{if(e.target.id==='guestSearch'){guestQ=e.target.value;guestShow=100;renderGuestList()}if(e.target.id==='giftSearch'){giftQ=e.target.value;renderGiftList()}});
 
 /* ---------- import guests from Excel / CSV ----------
