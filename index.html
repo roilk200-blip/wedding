@@ -519,12 +519,14 @@ function computeSchedule(){
   const wd=parseD(S.settings.date);if(!wd)return;
   const t0=today(),DAY=864e5,soon=new Date(t0.getTime()+MIN_GAP*DAY);
   const norm=Object.fromEntries(STAGES.map(([k,,o])=>[k,new Date(wd.getTime()-o*DAY)]));
-  const squeezed=SQUEEZABLE.filter(k=>norm[k]<soon);
+  const hasOpen=k=>S.tasks.some(t=>t.stage===k&&t.status!=='done'&&!t.archived);
+  /* only stages that still have open work take a slot in the squeezed window */
+  const squeezed=SQUEEZABLE.filter(k=>norm[k]<soon&&hasOpen(k));
   const firstRoom=SQUEEZABLE.find(k=>norm[k]>=soon);
   let end=firstRoom?norm[firstRoom]:norm.w1;if(end<=t0)end=wd>t0?wd:t0;
   const win=Math.max(0,end-t0);
   squeezed.forEach((k,i)=>{const off=Math.round(win*i/squeezed.length/DAY);SCHED[k]={due:new Date(t0.getTime()+off*DAY),fast:norm[k]<t0}});
-  STAGES.forEach(([k])=>{if(!SCHED[k]){const d=norm[k];SCHED[k]=d<t0&&k!=='after'?{due:t0,fast:true}:{due:d,fast:false}}});
+  STAGES.forEach(([k])=>{if(!SCHED[k]){const d=norm[k];SCHED[k]=(d<t0||(SQUEEZABLE.includes(k)&&d<soon))&&k!=='after'?{due:t0,fast:true}:{due:d,fast:false}}});
   // spread the tasks of each stage over the days until the next stage
   const order=STAGES.map(s=>s[0]);
   order.forEach((k,idx)=>{
