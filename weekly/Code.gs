@@ -12,11 +12,13 @@ const BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/
 const STAGES = [['m12', 365], ['m9', 273], ['m6', 182], ['m3', 91], ['m1', 30], ['w1', 7], ['d0', 0], ['after', -14]];
 const DAY = 864e5;
 
-/* Run once: creates the Saturday-evening trigger (and removes older copies). */
+/* Run once: creates the Saturday-evening email trigger and the hourly sheet sync (and removes older copies). */
 function setup() {
-  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'weekly').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.getProjectTriggers().filter(t => ['weekly', 'syncSheet'].includes(t.getHandlerFunction())).forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('weekly').timeBased().onWeekDay(ScriptApp.WeekDay.SATURDAY).atHour(20).nearMinute(40).inTimezone('Asia/Jerusalem').create();
-  Logger.log('נוצר תזמון: כל מוצאי שבת בסביבות 20:40');
+  ScriptApp.newTrigger('syncSheet').timeBased().everyHours(1).create();
+  Logger.log('נוצר תזמון: מייל בכל מוצאי שבת בסביבות 20:40, וסנכרון לגיליון כל שעה');
+  syncSheet();
 }
 /* Sends the update right now (for testing). */
 function sendNow() { weekly(); }
@@ -68,7 +70,7 @@ function loadAll() {
   return {
     settings: s ? obj(s.fields || {}) : {},
     tasks: list('tasks'), expenses: list('expenses'), meetings: list('meetings'),
-    venues: list('venues'), vendors: list('vendors'), guests: list('guests'),
+    venues: list('venues'), vendors: list('vendors'), guests: list('guests'), funders: list('funders'),
   };
 }
 
@@ -129,4 +131,64 @@ function buildEmail(D) {
   </div>`;
   const subject = `החתונה: ${late.length ? late.length + ' באיחור · ' : ''}${week.length} השבוע${pays.length ? ' · ' + pays.length + ' תשלומים קרובים' : ''}`;
   return { subject, body };
+}
+
+
+/* ---------- read-only mirror to a Google Sheet ----------
+ * The app (Firebase) stays the only source of truth. Every hour this rewrites the sheet
+ * "נתוני החתונה – מתעדכן אוטומטית" from scratch, so edits made in the sheet are overwritten.
+ */
+const SHEET_NAME = 'נתוני החתונה – מתעדכן אוטומטית (לא לערוך כאן)';
+const LBL = {
+  stage: { m12: '12 חודשים לפני', m9: '9 חודשים לפני', m6: '6 חודשים לפני', m3: '3 חודשים לפני', m1: 'חודש לפני', w1: 'שבוע לפני', d0: 'ביום עצמו', after: 'אחרי החתונה' },
+  tstatus: { todo: 'לביצוע', doing: 'בתהליך', done: 'בוצע' },
+  rsvp: { pending: 'טרם ענו', yes: 'מגיעים', no: 'לא מגיעים' },
+  shuttle: { '': 'לא ידוע', none: 'לא צריך', center: 'מהמרכז', jlm: 'מירושלים' },
+  vstatus: { check: 'בבירור', quote: 'קיבלנו הצעה', closed: 'נסגר', out: 'לא רלוונטי' },
+  venue: { check: 'לבדוק', tour: 'קבענו סיור', visited: 'ביקרנו', quote: 'קיבלנו הצעה', out: 'נפסל', closed: 'נסגר' },
+};
+function sheetFile() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('SHEET_ID');
+  if (id) { try { return SpreadsheetApp.openById(id); } catch (e) { /* deleted: make a new one */ } }
+  const ss = SpreadsheetApp.create(SHEET_NAME);
+  props.setProperty('SHEET_ID', ss.getId());
+  return ss;
+}
+function writeTab(ss, name, header, rows) {
+  const sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  sh.clear(); sh.setRightToLeft(true);
+  const data = [header].concat(rows.map(r => header.map((_, i) => r[i] == null ? '' : r[i])));
+  sh.getRange(1, 1, data.length, header.length).setValues(data);
+  sh.getRange(1, 1, 1, header.length).setFontWeight('bold').setBackground('#E7EFEA');
+  sh.setFrozenRows(1);
+}
+function syncSheet() {
+  const D = loadAll(), st = D.settings, ss = sheetFile();
+  const [n1, n2] = [st.n1 || 'רועי', st.n2 || 'נטע'];
+  const owner = { a: n1, b: n2, both: 'שנינו' }, side = { a: 'צד ' + n1, b: 'צד ' + n2, shared: 'משותף' };
+  const S = schedule(st), dstr = d => d ? Utilities.formatDate(d, 'Asia/Jerusalem', 'yyyy-MM-dd') : '';
+  const taskDue = t => parseD(t.due) || parseD(t.autoDue) || (t.stage && S[t.stage]) || null;
+  const order = Object.keys(LBL.stage);
+  const tasks = D.tasks.slice().sort((a, b) => (order.indexOf(a.stage) - order.indexOf(b.stage)) || ((taskDue(a) || 0) - (taskDue(b) || 0)));
+  writeTab(ss, 'משימות', ['משימה', 'שלב', 'תאריך יעד', 'תאריך ידני?', 'סטטוס', 'אחראי', 'נושא', 'הערות'],
+    tasks.map(t => [t.title, LBL.stage[t.stage] || '', dstr(taskDue(t)), t.due ? 'כן' : '', LBL.tstatus[t.status || 'todo'] || t.status, owner[t.owner] || '', t.cat, t.note]));
+  const paid = e => insts(e).filter(i => i.paid).reduce((a, i) => a + num(i.amount), 0);
+  const instTxt = e => insts(e).map(i => `${num(i.amount)} ב-${i.date || '?'}${i.paid ? ' (שולם)' : ''}`).join(' | ');
+  writeTab(ss, 'הוצאות', ['פריט', 'סוג', 'קטגוריה', 'מי מממן', 'מתוכנן', 'מחיר למנה', 'בר לראש', 'התחייבות מנות', 'תוספות קבועות', 'עלות סופית', 'שולם', 'תשלומים', 'הערות'],
+    D.expenses.map(e => [e.name, e.side ? 'נלווית' : 'חתונה', e.cat, ((D.funders.find(f => f.id === e.funder) || {}).name) || e.funder, num(e.planned) || '', num(e.perPlate) || '', num(e.bar) || '', num(e.minPlates) || '', num(e.plusFixed) || '', num(e.actual) || '', paid(e) || '', instTxt(e), e.note]));
+  const guests = D.guests.slice().sort((a, b) => String(a.side).localeCompare(String(b.side)) || String(a.group || '').localeCompare(String(b.group || ''), 'he') || String(a.name).localeCompare(String(b.name), 'he'));
+  writeTab(ss, 'מוזמנים', ['שם', 'צד', 'קבוצה', 'מי הזמין', 'טלפון', 'מוזמנים', 'מתוכם ילדים', 'אישור הגעה', 'מגיעים בפועל', 'הסעה', 'הערות'],
+    guests.map(g => [g.name, side[g.side] || '', g.group, g.inviter, g.phone, num(g.count) || 1, num(g.kids) || '', LBL.rsvp[g.rsvp || 'pending'], num(g.coming) || '', LBL.shuttle[g.shuttle || ''] || g.shuttle, g.note]));
+  writeTab(ss, 'ספקים', ['שם', 'תחום', 'סטטוס', 'הצעת מחיר', 'מקדמה', 'זמינות', 'איש קשר', 'טלפון', 'מה כלול', 'קישור', 'הערות'],
+    D.vendors.map(v => [v.name, v.type, LBL.vstatus[v.status] || v.status, num(v.quote) || '', num(v.deposit) || '', v.avail, v.contact, v.phone, v.included, v.link, v.note]));
+  const qTxt = v => (Array.isArray(v.quotes) ? v.quotes : []).map(q => [q.date, q.dow, q.guests && q.guests + ' אורחים', q.price && q.price + ' למנה', q.note].filter(Boolean).join(', ')).join(' | ');
+  writeTab(ss, 'אולמות', ['שם', 'עיר', 'אזור', 'סטטוס', 'איש קשר', 'טלפון איש קשר', 'קיבולת', 'כשרות', 'מה כלול', 'הצעות מחיר', 'הציון שלנו', 'רשמים'],
+    D.venues.map(v => [v.name, v.city, v.region, LBL.venue[v.status] || v.status, v.contactName, v.contactPhone, num(v.capMax) || '', v.kashrut, v.included, qTxt(v), num(v.myScore) || '', v.notes]));
+  const who = m => { const v = m.vendorId ? D.vendors.find(x => x.id === m.vendorId) : D.venues.find(x => x.id === m.venueId); return (v && v.name) || m.withName || m.venueName || ''; };
+  writeTab(ss, 'פגישות', ['עם מי', 'תאריך', 'שעה', 'מה לבדוק'], D.meetings.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).map(m => [who(m), m.date, m.time, m.note]));
+  writeTab(ss, 'הגדרות', ['שדה', 'ערך'], [['שמות', n1 + ' ו' + n2], ['תאריך החתונה', st.date], ['תקציב כולל', num(st.budget) || ''], ['מספר אורחים משוער', num(st.guestEst) || ''], ['מחיר למנה', num(st.plate) || ''],
+    ['עודכן לאחרונה', Utilities.formatDate(new Date(), 'Asia/Jerusalem', 'yyyy-MM-dd HH:mm')], ['שימו לב', 'הגיליון נכתב מחדש כל שעה מתוך האפליקציה. שינויים כאן יימחקו. עורכים רק באפליקציה.']]);
+  const def = ss.getSheetByName('Sheet1') || ss.getSheetByName('גיליון1'); if (def && ss.getSheets().length > 1) ss.deleteSheet(def);
+  Logger.log('הגיליון עודכן: ' + ss.getUrl());
 }
