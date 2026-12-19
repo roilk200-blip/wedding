@@ -832,8 +832,11 @@ function vMoney(isSide){
       <td class="num ${late?'late':''}">${nx?`${fdate(nx.date)} · ${ils(nx.amount)}${isNight(nx)?' · בערב':''}`:(e.due?fdate(e.due):'')}</td></tr>`}).join('')}</tbody>
     <tfoot><tr><td>סה״כ</td><td></td><td></td><td class="n">${ils(m.planned)}</td><td class="n">${ils(m.paid)}</td><td class="n">${ils(m.left)}</td><td></td></tr></tfoot>
   </table></div>`:empty(isSide?'עוד אין הוצאות נלוות':'עוד אין הוצאות',isSide?'הוסיפו כאן שמלה, חליפה, טבעות, אירוסין, חינה וירח דבש, כדי שהתמונה הכספית תהיה מלאה.':'הוסיפו הוצאה לכל ספק שנסגר, עם לוח תשלומים: מקדמה, תשלומי ביניים ומה שמשלמים בערב האירוע.',kind,'הוצאה חדשה');
+  const all=money(S.expenses),bud=num(S.settings.budget),other=money(S.expenses.filter(e=>!!e.side!==isSide));
+  const combined=`<div class="drive-line"><span class="hint" style="margin:0"><b>התקציב הכולל כולל גם ${isSide?'את תקציב החתונה':'את ההוצאות הנלוות'}:</b> ${ils(m.planned)} כאן + ${ils(other.planned)} ${isSide?'בתקציב החתונה':'בנלוות'} = <b>${ils(all.planned)}</b>${bud?` מתוך ${ils(bud)} · ${all.planned>bud?'<span style="color:var(--bad)">חריגה של '+ils(all.planned-bud)+'</span>':'נשארו '+ils(bud-all.planned)}`:''} · שולם בסך הכל ${ils(all.paid)}</span></div>`;
   return `
   <div class="sec-head"><div><h2>${title}</h2><p>${sub}</p></div>${addBtn(kind,'הוצאה חדשה')}</div>
+  ${combined}
   ${list.length?`<div class="grid kpis">
     <div class="card"><h3>עלות צפויה</h3><div class="big num gold">${ils(m.planned)}</div></div>
     <div class="card"><h3>שולם</h3><div class="big num">${ils(m.paid)}</div>${m.planned?bar([[m.paid/m.planned*100,'g']]):''}</div>
@@ -1035,6 +1038,12 @@ async function ensureExtraTasks(){
   if(extraDone||!db||!canWrite||!S.tasks.length)return;extraDone=true;
   const have=new Set([...S.tasks,...(ARCH.tasks||[])].map(t=>t.id));
   for(const [id,title,cat,owner,stage] of EXTRA_TASKS){if(!have.has(id)){try{await db.collection('tasks').doc(id).set({title,cat,owner,stage,status:'todo',due:'',note:'',createdAt:Date.now()})}catch(_){}}}
+  /* vendors that were booked (closed, or a deposit was paid) but never reached the budget */
+  const exps=[...S.expenses,...(ARCH.expenses||[])],nm=x=>String(x||'').trim();
+  const missing=S.vendors.filter(v=>!v.archived&&!v.venueId&&v.status!=='out'&&(v.status==='closed'||num(v.deposit)>0)&&num(v.quote)>0
+    &&!exps.some(e=>e.vendorId===v.id||nm(e.name)===nm(v.name)));
+  for(const v of missing){try{if(v.status!=='closed')await db.doc('vendors/'+v.id).update({status:'closed',updatedAt:Date.now()});await addVendorExpense(v)}catch(_){}}
+  if(missing.length)toast(missing.length===1?`${missing[0].name} נוסף לתקציב`:`${missing.length} ספקים שנסגרו נוספו לתקציב`);
 }
 const DAY_TEMPLATE=[['10:00','איפור ושיער לכלה'],['13:00','התארגנות חתן'],['15:30','צילומי זוג ומשפחה'],['17:30','הגעה לאולם, בדיקה מול הספקים'],['18:30','קבלת פנים'],['19:45','חופה'],['20:30','ארוחה וריקודים'],['23:30','סיום, איסוף מתנות וציוד']];
 const tmin=t=>{const m=/^(\d{1,2}):(\d{2})$/.exec(t||'');return m?(+m[1])*60+(+m[2]):9e9};
@@ -1075,6 +1084,21 @@ async function addVendorExpense(v){
   }
   await db.collection('expenses').add({name:v.name,cat:side?V2X[v.type]:(V2E[v.type]||'אחר'),funder:'',planned:q,actual:q,installments,files:v.files||[],note:v.included?('כלול: '+v.included):'',side,vendorId:v.id,createdAt:now});
   return side;
+}
+/* vendor price, deposit or type changed after it was closed: carry it to the linked expense */
+async function syncVendorExpense(v){
+  const e=S.expenses.find(x=>x.vendorId===v.id&&!x.archived);if(!e||num(e.perPlate)>0)return;
+  const q=num(v.quote),dep=num(v.deposit),now=Date.now();let L=(Array.isArray(e.installments)?e.installments:[]).map(i=>({...i}));
+  const depI=L.find(i=>i.paid);
+  if(dep){if(depI)depI.amount=dep;else L.unshift({id:'i'+now,amount:dep,date:isoD(today()),method:'transfer',paid:true,night:false})}
+  const unpaid=L.filter(i=>!i.paid);
+  if(unpaid.length<=1){L=L.filter(i=>i.paid);const rest=q-L.reduce((a,i)=>a+num(i.amount),0);
+    if(rest>0)L.push({...(unpaid[0]||{id:'i'+(now+1),date:S.settings.date||'',method:'check',night:true}),amount:rest,paid:false})}
+  const side=!!V2X[v.type];
+  const upd={planned:q,actual:q,installments:L,side,updatedAt:now};
+  if(side!==!!e.side)upd.cat=side?V2X[v.type]:(V2E[v.type]||'אחר');
+  await db.doc('expenses/'+e.id).update(upd);
+  toast('ההוצאה של '+v.name+' עודכנה'+(side?' (הוצאות נלוות)':''));
 }
 async function vendorClosed(v){
   if(!db)return;
@@ -1497,9 +1521,12 @@ $('#sheetForm').addEventListener('submit',async ev=>{
       if(timeChanged){const snap={...(prev||{}),...data,id};setTimeout(()=>syncMeetingCal(id,prev?{...prev}:null).catch(()=>{}),400);if(!S.meetings.find(x=>x.id===id))S.meetings.push(snap)}
     }
     else if(curKind==='vendors'){
+      if(num(data.deposit)>0&&data.status!=='out')data.status='closed'; /* a paid deposit means the vendor is booked */
       let id;if(cur){id=cur.id;const {id:_,...rest}=cur;await db.doc('vendors/'+id).set({...rest,...data,updatedAt:Date.now()})}
       else{const ref=db.collection('vendors').doc();id=ref.id;await ref.set({...data,createdAt:Date.now()})}
-      if(data.status==='closed'&&(!cur||cur.status!=='closed')){const v={...(cur||{}),...data,id};setTimeout(()=>vendorClosed(v),50)}
+      const vNow={...(cur||{}),...data,id};
+      if(data.status==='closed'&&(!cur||cur.status!=='closed')&&!S.expenses.some(e=>e.vendorId===id)){setTimeout(()=>vendorClosed(vNow),50)}
+      else if(cur&&(num(cur.quote)!==num(data.quote)||num(cur.deposit)!==num(data.deposit)||cur.type!==data.type))setTimeout(()=>syncVendorExpense(vNow).catch(()=>{}),50);
     }
     else if(cur){const {id,...rest}=cur;await db.doc(coll+'/'+id).set({...rest,...data,updatedAt:Date.now()})}
     else await db.collection(coll).add({...data,createdAt:Date.now()});
