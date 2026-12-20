@@ -564,6 +564,14 @@ const insts=e=>Array.isArray(e.installments)?e.installments:[];
 function paidOf(e){const L=insts(e);return L.length?L.filter(i=>i.paid).reduce((a,i)=>a+num(i.amount),0):num(e.paid)}
 function nextInst(e){return insts(e).filter(i=>!i.paid&&i.date).sort((a,b)=>a.date.localeCompare(b.date))[0]||null}
 function isNight(i){return !!i.night||(!!S.settings.date&&i.date===S.settings.date)}
+/* what each funder carries: a payment can name its own funder, the rest of the expense falls on the expense's funder */
+function funderMoney(fid){let planned=0,paid=0;
+  for(const e of S.expenses){const c=cost(e),L=insts(e);
+    if(!L.length){if(e.funder===fid){planned+=c;paid+=paidOf(e)}continue}
+    let inL=0;for(const i of L){const a=num(i.amount);inL+=a;if((i.funder||e.funder)===fid){planned+=a;if(i.paid)paid+=a}}
+    if(e.funder===fid&&c>inL)planned+=c-inL}
+  return {planned,paid,left:Math.max(0,planned-paid)}}
+const funderName=id=>{const f=S.funders.find(x=>x.id===id);return f?f.name:''};
 function money(list){
   const planned=list.reduce((a,e)=>a+cost(e),0), paid=list.reduce((a,e)=>a+paidOf(e),0);
   return {planned,paid,left:Math.max(0,planned-paid)};
@@ -779,7 +787,7 @@ function vFunders(){
   const btn=canWrite?`<button class="btn small" type="button" data-act="add" data-kind="funders">ממן חדש</button>`:'';
   if(!S.funders.length)return `<section class="card"><div class="sec-head"><h2>ממנים</h2>${btn}</div><p class="hint">כשתדעו מי משתתף במימון (אתם, הורים מכל צד), הוסיפו כאן כל ממן עם סכום ההתחייבות שלו, ושייכו אליו הוצאות.</p></section>`;
   return `<section class="card" style="display:grid;gap:10px"><div class="sec-head"><h2>ממנים</h2>${btn}</div>
-    <div class="vgrid">${S.funders.map(f=>{const list=S.expenses.filter(e=>e.funder===f.id);const m=money(list);const c=num(f.commit);
+    <div class="vgrid">${S.funders.map(f=>{const m=funderMoney(f.id);const c=num(f.commit);
       return `<div class="row" style="border:1px solid var(--line);border-radius:8px;flex-direction:column;align-items:stretch;gap:4px;cursor:pointer" data-act="edit" data-kind="funders" data-id="${h(f.id)}">
         <div class="sec-head"><b>${h(f.name)}</b><span class="num hint" style="margin:0">${c?'התחייבות '+ils(c):'בלי סכום'}</span></div>
         ${c?bar([[m.paid/c*100,'g'],[(m.planned-m.paid)/c*100,m.planned>c?'over':'']]):''}
@@ -822,7 +830,7 @@ function vMoney(isSide){
   <div class="tablebox only-wide"><table>
     <thead><tr><th>פריט</th><th>קטגוריה</th><th>מממן</th><th class="n">עלות צפויה</th><th class="n">שולם</th><th class="n">יתרה</th><th>תשלום הבא</th></tr></thead>
     <tbody>${list.map(e=>{const p=paidOf(e),left=cost(e)-p,nx=nextInst(e);const nd=nx?parseD(nx.date):parseD(e.due);const late=nd&&nd<t0&&left>0;
-      const fn=S.funders.find(f=>f.id===e.funder);const nf=(e.files||[]).length;
+      const fids=[...new Set([e.funder,...insts(e).map(i=>i.funder)].filter(Boolean))];const fn=fids.length?{name:fids.map(funderName).filter(Boolean).join(' + ')}:null;const nf=(e.files||[]).length;
       return `<tr data-act="edit" data-kind="${kind}" data-id="${h(e.id)}" tabindex="0">
       <td class="name">${h(e.name)}${!isSide&&e.side?' <span class="pill">נלווית</span>':''}${nf?` <span class="pill">${nf} קבצים</span>`:''}</td>
       <td><span class="pill">${h(e.cat||'')}</span></td>
@@ -1413,7 +1421,7 @@ const hasQuotes=k=>false;
 const hasFiles=k=>k==='expenses'||k==='extras'||k==='vendors';
 function syncInst(){
   const rows=[...document.querySelectorAll('#instEd [data-i]')];
-  instDraft=rows.map(r=>({id:r.dataset.i,amount:num(r.querySelector('[data-f=amount]').value),date:r.querySelector('[data-f=date]').value,method:r.querySelector('[data-f=method]').value,paid:r.querySelector('[data-f=paid]').checked,night:r.querySelector('[data-f=night]').checked}));
+  instDraft=rows.map(r=>({id:r.dataset.i,amount:num(r.querySelector('[data-f=amount]').value),date:r.querySelector('[data-f=date]').value,method:r.querySelector('[data-f=method]').value,funder:(r.querySelector('[data-f=funder]')||{}).value||'',paid:r.querySelector('[data-f=paid]').checked,night:r.querySelector('[data-f=night]').checked}));
 }
 function renderInst(){
   const el=$('#instEd');if(!el)return;
@@ -1424,6 +1432,7 @@ function renderInst(){
       <label class="field"><span>סכום (₪)</span><input id="ia_${n}" data-f="amount" type="number" inputmode="decimal" min="0" step="any" value="${num(i.amount)||''}"></label>
       <label class="field"><span>תאריך</span><input id="id_${n}" data-f="date" type="date" value="${h(i.date||'')}"></label>
       <label class="field"><span>אמצעי</span><select id="im_${n}" data-f="method">${METHODS.map(([v,l])=>`<option value="${v}" ${v===(i.method||'transfer')?'selected':''}>${l}</option>`).join('')}</select></label>
+      ${S.funders.length?`<label class="field" style="grid-column:1/-1"><span>ירד מהתקציב של</span><select id="if_${n}" data-f="funder"><option value="">כמו ההוצאה${(()=>{const fn=funderName($('#f_funder')?.value||'');return fn?' ('+h(fn)+')':''})()}</option>${S.funders.map(f=>`<option value="${h(f.id)}" ${f.id===i.funder?'selected':''}>${h(f.name||'ללא שם')}</option>`).join('')}</select></label>`:''}
       <div style="display:grid;gap:4px;align-content:end">
         <label style="display:flex;gap:6px;align-items:center"><input id="ip_${n}" data-f="paid" type="checkbox" ${i.paid?'checked':''}> שולם</label>
         <label style="display:flex;gap:6px;align-items:center"><input id="in_${n}" data-f="night" type="checkbox" ${i.night?'checked':''}> בערב האירוע</label>
