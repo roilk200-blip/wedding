@@ -802,7 +802,7 @@ function expCards(list,kind){
     const fn=S.funders.find(f=>f.id===e.funder);const nf=(e.files||[]).length;
     return `<div class="row" data-act="edit" data-kind="${kind}" data-id="${h(e.id)}" style="cursor:pointer;align-items:flex-start">
       <div class="main" style="display:grid;gap:4px">
-        <div class="sec-head" style="gap:6px"><span class="t">${h(e.name)}</span><span class="num" style="font-weight:700">${c?ils(c):'–'}</span></div>
+        <div class="sec-head" style="gap:6px"><span class="t">${h(e.name)}${kind==='expenses'&&e.side?' <span class="pill">נלווית</span>':''}</span><span class="num" style="font-weight:700">${c?ils(c):'–'}</span></div>
         <div class="meta"><span class="pill">${h(e.cat||'')}</span>${fn?`<span>${h(fn.name)}</span>`:''}${nf?`<span>${nf} קבצים</span>`:''}</div>
         ${num(e.perPlate)>0&&!(num(e.actual)>0)?`<div class="meta num"><span>${platesNow(e)} מנות × ${num(e.bar)?'('+ils(e.perPlate)+' + בר '+ils(e.bar)+')':ils(e.perPlate)}${num(e.plusFixed)?' + '+ils(e.plusFixed):''} · ${peopleBasis(e)}</span></div>`:''}
         ${c?bar([[p/c*100,'g']]):''}
@@ -812,10 +812,11 @@ function expCards(list,kind){
 }
 function vMoney(isSide){
   const kind=isSide?'extras':'expenses';
-  const list=S.expenses.filter(e=>!!e.side===isSide).sort((x,y)=>(x.cat||'').localeCompare(y.cat||'','he')||(x.name||'').localeCompare(y.name||'','he'));
+  /* the budget tab holds every expense (side ones included); the extras tab is a filtered view of the side ones */
+  const list=S.expenses.filter(e=>isSide?!!e.side:true).sort((x,y)=>(!!x.side-!!y.side)||(x.cat||'').localeCompare(y.cat||'','he')||(x.name||'').localeCompare(y.name||'','he'));
   const m=money(list);
   const title=isSide?'הוצאות נלוות':'תקציב החתונה';
-  const sub=isSide?'ביגוד, טבעות, אירוסין, חינה, ירח דבש וכל מה שמסביב לאירוע':'ספקים והוצאות האירוע עצמו';
+  const sub=isSide?'ביגוד, טבעות, אירוסין, חינה, ירח דבש וכל מה שמסביב לאירוע. כל אלה נספרים גם בתקציב הכולל.':'כל ההוצאות: ספקים ואירוע, וגם ההוצאות הנלוות';
   const t0=today();
   const table=list.length?expCards(list,kind)+`
   <div class="tablebox only-wide"><table>
@@ -823,7 +824,7 @@ function vMoney(isSide){
     <tbody>${list.map(e=>{const p=paidOf(e),left=cost(e)-p,nx=nextInst(e);const nd=nx?parseD(nx.date):parseD(e.due);const late=nd&&nd<t0&&left>0;
       const fn=S.funders.find(f=>f.id===e.funder);const nf=(e.files||[]).length;
       return `<tr data-act="edit" data-kind="${kind}" data-id="${h(e.id)}" tabindex="0">
-      <td class="name">${h(e.name)}${nf?` <span class="pill">${nf} קבצים</span>`:''}</td>
+      <td class="name">${h(e.name)}${!isSide&&e.side?' <span class="pill">נלווית</span>':''}${nf?` <span class="pill">${nf} קבצים</span>`:''}</td>
       <td><span class="pill">${h(e.cat||'')}</span></td>
       <td>${fn?h(fn.name):'<span class="hint" style="margin:0">–</span>'}</td>
       <td class="n">${cost(e)?ils(cost(e)):'–'}${num(e.actual)?'':num(e.perPlate)>0?` <span class="hint" style="margin:0">(${platesNow(e)} מנות)</span>`:(num(e.planned)?' <span class="hint" style="margin:0">(מתוכנן)</span>':'')}</td>
@@ -832,8 +833,8 @@ function vMoney(isSide){
       <td class="num ${late?'late':''}">${nx?`${fdate(nx.date)} · ${ils(nx.amount)}${isNight(nx)?' · בערב':''}`:(e.due?fdate(e.due):'')}</td></tr>`}).join('')}</tbody>
     <tfoot><tr><td>סה״כ</td><td></td><td></td><td class="n">${ils(m.planned)}</td><td class="n">${ils(m.paid)}</td><td class="n">${ils(m.left)}</td><td></td></tr></tfoot>
   </table></div>`:empty(isSide?'עוד אין הוצאות נלוות':'עוד אין הוצאות',isSide?'הוסיפו כאן שמלה, חליפה, טבעות, אירוסין, חינה וירח דבש, כדי שהתמונה הכספית תהיה מלאה.':'הוסיפו הוצאה לכל ספק שנסגר, עם לוח תשלומים: מקדמה, תשלומי ביניים ומה שמשלמים בערב האירוע.',kind,'הוצאה חדשה');
-  const all=money(S.expenses),bud=num(S.settings.budget),other=money(S.expenses.filter(e=>!!e.side!==isSide));
-  const combined=`<div class="drive-line"><span class="hint" style="margin:0"><b>התקציב הכולל כולל גם ${isSide?'את תקציב החתונה':'את ההוצאות הנלוות'}:</b> ${ils(m.planned)} כאן + ${ils(other.planned)} ${isSide?'בתקציב החתונה':'בנלוות'} = <b>${ils(all.planned)}</b>${bud?` מתוך ${ils(bud)} · ${all.planned>bud?'<span style="color:var(--bad)">חריגה של '+ils(all.planned-bud)+'</span>':'נשארו '+ils(bud-all.planned)}`:''} · שולם בסך הכל ${ils(all.paid)}</span></div>`;
+  const all=money(S.expenses),bud=num(S.settings.budget),mainM=money(S.expenses.filter(e=>!e.side)),sideM=money(S.expenses.filter(e=>e.side));
+  const combined=`<div class="drive-line"><span class="hint" style="margin:0"><b>כל ההוצאות יחד:</b> ${ils(mainM.planned)} חתונה + ${ils(sideM.planned)} נלוות = <b>${ils(all.planned)}</b>${bud?` מתוך ${ils(bud)} · ${all.planned>bud?'<span style="color:var(--bad)">חריגה של '+ils(all.planned-bud)+'</span>':'נשארו '+ils(bud-all.planned)}`:''} · שולם בסך הכל ${ils(all.paid)}</span></div>`;
   return `
   <div class="sec-head"><div><h2>${title}</h2><p>${sub}</p></div>${addBtn(kind,'הוצאה חדשה')}</div>
   ${combined}
@@ -846,7 +847,7 @@ function vMoney(isSide){
   ${list.length?'<p class="hint">"עלות צפויה" היא העלות הסופית כשהיא ידועה, ואחרת הסכום המתוכנן. "שולם" מחושב מהתשלומים שסימנתם בלוח התשלומים.</p>':''}
   <div class="grid">${vCaps(isSide?XCATS:ECATS)}${isSide?'':vFunders()}</div>
   ${isSide?'':vNight()}
-  ${archiveSection('expenses',isSide?'הוצאות נלוות':'הוצאות',x=>!!x.side===isSide)}
+  ${archiveSection('expenses',isSide?'הוצאות נלוות':'הוצאות',x=>isSide?!!x.side:true)}
   ${isSide?'':archiveSection('funders','ממנים')}`;
 }
 
